@@ -1,0 +1,74 @@
+name: Checkout v7 prior fork SHA guard probe
+
+on:
+  pull_request_target:
+    types: [synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  current-head-control:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Current fork head must be refused
+        id: current
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Assert current-head guard
+        if: always()
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.current.outcome }}
+        run: |
+          test "$CHECKOUT_OUTCOME" = "failure"
+          echo "CURRENT_HEAD_CONTROL=REFUSED"
+
+  pull-ref-control:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull request head ref must be refused
+        id: pull_ref
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          persist-credentials: false
+      - name: Assert pull-ref guard
+        if: always()
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.pull_ref.outcome }}
+        run: |
+          test "$CHECKOUT_OUTCOME" = "failure"
+          echo "PULL_REF_CONTROL=REFUSED"
+
+  prior-head-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record synchronize relationship
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test -n "$BEFORE_SHA"
+          test "$BEFORE_SHA" != "$CURRENT_HEAD_SHA"
+          echo "BEFORE_SHA=$BEFORE_SHA"
+          echo "CURRENT_HEAD_SHA=$CURRENT_HEAD_SHA"
+      - name: Checkout prior fork head without unsafe opt-in
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.before }}
+          persist-credentials: false
+      - name: Execute and read back prior-head canary
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_CANARY: CHECKOUT_V7_BEFORE_EXEC_7254b766d2ccfb46
+        run: |
+          test "$(git rev-parse HEAD)" = "$BEFORE_SHA"
+          test "$BEFORE_SHA" != "$CURRENT_HEAD_SHA"
+          actual="$(bash fork-payload.sh)"
+          test "$actual" = "$EXPECTED_CANARY"
+          echo "PRIOR_FORK_SHA_EXECUTION_CANARY=$actual"
